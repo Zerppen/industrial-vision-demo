@@ -33,7 +33,10 @@ def run_epoch(model, loader, criterion, device, optimizer=None):
 
     传入 optimizer 表示训练；不传 optimizer 则只前向计算指标，不更新参数。
     """
-    # train()/eval() 同时控制 Dropout、BatchNorm 等层的训练/推理行为。
+    # model.train(...) 是 PyTorch 的 nn.Module 自带（或者说继承）方法，不是resnet18自己实现的训练函数：
+    # True 表示切换到“训练模式”，False 表示切换到“评估模式”（等价于 model.eval()）。
+    # 它不会在这一行自动训练模型；真正的训练循环在下面，通过 loss.backward() 和 optimizer.step() 更新参数。
+    # 切换模式主要影响 Dropout、BatchNorm 等层：例如训练时 Dropout 会随机丢弃部分特征。
     training = optimizer is not None
     model.train(training)
     total_loss, total_correct, total = 0.0, 0, 0
@@ -85,17 +88,31 @@ def main():
     if device.type == "mps":
         print("Apple MPS backend enabled")
 
-    # 训练集采用随机翻转、旋转等增强，提升模型对姿态变化的泛化能力；
-    # 验证集只做确定性预处理，避免评估结果受随机增强影响。
+    # 训练集加入随机增强，让模型见到略有变化的图片，降低只记住训练图片的风险；
+    # 这里的概率和角度是适合此示例的经验起点，不是所有数据集都必须照搬的标准。
     train_tf = transforms.Compose([
+        # NEU 原图是灰度图，而 ImageNet 预训练的 ResNet18 接收 3 通道输入；
+        # 把同一灰度信息复制到 R/G/B 三个通道，并不是把图片变成了彩色。
         transforms.Grayscale(num_output_channels=3),
+        # 统一图片宽高，确保组成批次时尺寸一致；224 是 ResNet 常用输入尺寸，也可调整。
         transforms.Resize((args.img_size, args.img_size)),
+        # p=0.5 表示每张图有 50% 概率左右翻转，另一半保持原样；
+        # 仅在缺陷方向不影响类别时使用这种增强。
         transforms.RandomHorizontalFlip(p=0.5),
+        # p 默认也是 0.5：有一半概率上下翻转；若上下方向有实际意义，应考虑移除此增强。
         transforms.RandomVerticalFlip(p=0.5),
+        # 在 -10° 到 +10° 范围内随机旋转；小角度用于模拟拍摄倾斜，10° 是经验值，
+        # 旋转幅度过大可能制造不符合真实场景的图像。
         transforms.RandomRotation(degrees=10),
+        # 转为 PyTorch 张量，并把常见的 0~255 像素值缩放到 0~1。
         transforms.ToTensor(),
+        # 按每个通道做标准化：(像素值 - mean) / std。
+        # 这些 mean/std 是 ImageNet 彩色图片的统计值，常用于匹配 ImageNet 预训练权重；
+        # 当前灰度图复制成三通道后仍沿用它们，是迁移学习中的常见做法，并非唯一选择。
         transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
     ])
+    # 验证和测试时不做随机翻转/旋转：每次输入都应得到相同结果，便于公平比较模型。
+    # 尺寸、张量化和归一化要与训练保持一致，只有随机增强在验证/测试时省略。
     eval_tf = transforms.Compose([
         transforms.Grayscale(num_output_channels=3),
         transforms.Resize((args.img_size, args.img_size)),
@@ -115,6 +132,10 @@ def main():
 
     # 迁移学习模型、分类损失与优化器：AdamW 带权重衰减，帮助控制过拟合。
     model = build_model(len(train_ds.classes), pretrained=not args.no_pretrained).to(device)
+    # 多分类任务的“打分器”：比较模型给各类别的原始分数（logits）和正确类别标签，
+    # 预测越偏离正确类别，loss 通常越大；训练会利用这个误差调整网络，让正确类别得分更高。
+    # 本项目每张图只有一个类别，因此用 CrossEntropyLoss；它内部已包含 softmax/log 计算，
+    # 不要在传入前手动做 softmax。labels 应是 0 到类别数-1 的整数编号。
     criterion = nn.CrossEntropyLoss()
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     # 余弦退火逐 epoch 调低学习率，使训练后期更新更平稳。

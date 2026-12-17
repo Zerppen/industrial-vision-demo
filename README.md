@@ -57,7 +57,7 @@ data/neu/
 ## 3. Train on Apple GPU (MPS)
 
 ```bash
-python src/train.py --data data/neu --device mps --epochs 20 --batch-size 32 --img-size 224
+python src/train.py --data data/neu --device mps --epochs 30 --batch-size 32 --img-size 224
 ```
 
 If MPS is unavailable, use `--device cpu`. On a 24 GB Apple Silicon Mac, start with batch size 8 or 16. If you see memory pressure, reduce to 8 or 4. `--workers 0` is the default for macOS stability.
