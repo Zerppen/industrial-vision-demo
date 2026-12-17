@@ -46,17 +46,35 @@ def main():
     model.load_state_dict(checkpoint["model_state"])
     model.to(device).eval()
     y_true, y_pred = [], []
+    misclassified = []
+    sample_index = 0
     # no_grad 禁止构建反向传播计算图，减少测试时的内存占用。
     with torch.no_grad():
         for x, y in loader:
             # argmax 取最大 logit 对应的类别；只收集预测和标签用于离线指标统计。
             pred = model(x.to(device)).argmax(1).cpu()
-            y_true.extend(y.numpy().tolist())
-            y_pred.extend(pred.numpy().tolist())
+            true_labels = y.tolist()
+            predicted_labels = pred.tolist()
+            y_true.extend(true_labels)
+            y_pred.extend(predicted_labels)
+
+            # DataLoader 未打乱样本，数据集索引可对应回 ImageFolder.samples 中的图片路径。
+            for true_idx, pred_idx in zip(true_labels, predicted_labels):
+                if true_idx != pred_idx:
+                    image_path, _ = ds.samples[sample_index]
+                    misclassified.append((image_path, classes[true_idx], classes[pred_idx]))
+                sample_index += 1
 
     # accuracy 是整体命中率；classification_report 另给出逐类别 precision/recall/F1。
     print(f"Test accuracy: {accuracy_score(y_true, y_pred):.4f}\n")
     print(classification_report(y_true, y_pred, target_names=classes, digits=4))
+    if misclassified:
+        print(f"Misclassified images ({len(misclassified)}):")
+        for image_path, true_class, predicted_class in misclassified:
+            print(f"  {image_path} | true={true_class} | predicted={predicted_class}")
+    else:
+        print("No misclassified images.")
+
     # 混淆矩阵按真实类别（行）和预测类别（列）统计，便于定位易混淆类别。
     cm = confusion_matrix(y_true, y_pred, labels=list(range(len(classes))))
     disp = ConfusionMatrixDisplay(confusion_matrix=cm, display_labels=classes)
