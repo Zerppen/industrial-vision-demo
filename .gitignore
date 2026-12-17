@@ -16,7 +16,7 @@ __pycache__/
 *.onnx
 
 # Training outputs
-outputs/
+#outputs/
 runs/
 
 # Dataset
